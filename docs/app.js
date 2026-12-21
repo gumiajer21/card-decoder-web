@@ -3,17 +3,7 @@
 
   const DATA = window.CARD_DATA;
   const CARDS = DATA.cards;
-  // 已由游戏内实测确认：优秀精灵不属于大师决斗卡池；同判定组其余三张仍有效。
-  const MASTER_DUEL_EXCLUDED_IDS = new Set([68798161]);
-  const MASTER_DUEL_EXCLUDED_NAMES = new Set(['优秀精灵', 'サラブレッド・エルフ']);
-  const excellentElfGroup = CARDS.find((card) => card.ids?.some((id) => MASTER_DUEL_EXCLUDED_IDS.has(Number(id))));
-  if (excellentElfGroup) {
-    // 以游戏内实测的 9,058 张为准：社区清单在该判定组中额外保留了一条记录。
-    excellentElfGroup.wm = Math.max(0, excellentElfGroup.wm - 1);
-    excellentElfGroup.name = '教导铁锤提奥';
-    DATA.stats.masterDuelMonsterRecords = Math.max(0, DATA.stats.masterDuelMonsterRecords - 1);
-    DATA.stats.masterDuelGroups = CARDS.filter((card) => card.wm > 0).length;
-  }
+  // 大师决斗权重由卡库生成脚本按实际成员计算。
   const STORAGE_KEY = 'card-decoder-state-v4';
   const PRESET_KEY = 'card-decoder-custom-presets-v1';
   const SESSION_HISTORY_KEY = 'card-decoder-session-history-v1';
@@ -271,12 +261,11 @@
   }, { rootMargin: '240px 0px' }) : null;
 
   function preferredCardId(card, pool = state.pool) {
-    const ids = card?.ids || [];
-    return (pool === 'md' ? ids.find((id) => !MASTER_DUEL_EXCLUDED_IDS.has(Number(id))) : ids[0]) || ids[0];
+    return (pool === 'md' ? card?.mdIds : null)?.[0] ?? card?.ids?.[0];
   }
   function cardNamesForPool(card, pool = state.pool) {
-    const names = card?.names || (card?.name ? [card.name] : []);
-    return pool === 'md' ? names.filter((name) => !MASTER_DUEL_EXCLUDED_NAMES.has(name)) : names;
+    if (pool === 'md' && card) return card.wm ? (card.mdNames ?? card.names) : [];
+    return card?.names ?? [];
   }
   function cardImageUrl(card) { return simulatedCardDataUrl(card); }
   function cardImageKey(id) { return `${CARD_IMAGE_CACHE_VERSION}:${String(id)}`; }
@@ -886,32 +875,18 @@
   }
 
   function groupRepresentativeNames(card) {
-    const groups = [];
-    let aliases = [], seenEnglish = false;
-    const pureEnglish = (name) => /[A-Za-z]/.test(name) && !/[\u3400-\u9fff\u3040-\u30ff]/.test(name);
-    const hasJapaneseKana = (name) => /[\u3040-\u30ff]/.test(name);
-    for (const name of card.names || [card.name]) {
-      if (aliases.length && seenEnglish && !pureEnglish(name)) {
-        if (hasJapaneseKana(name) || !/[A-Za-z]/.test(name)) { aliases.push(name); groups.push(aliases); aliases = []; seenEnglish = false; continue; }
-        groups.push(aliases); aliases = []; seenEnglish = false;
-      }
-      aliases.push(name);
-      if (pureEnglish(name)) seenEnglish = true;
-    }
-    if (aliases.length) groups.push(aliases);
-    const ids = card.ids || [], reliable = groups.length === ids.length;
-    return ids.map((id, index) => ({ name: reliable ? groups[index][0] : index === 0 ? card.name : `同组卡片 #${id}`, id }))
-      .filter((member) => state.pool !== 'md' || !MASTER_DUEL_EXCLUDED_IDS.has(Number(member.id)));
+    return card.ids.map((id,index) => ({id,name:card.memberNames?.[index] ?? card.name}))
+      .filter(({id}) => state.pool !== 'md' || (card.wm && (!card.mdIds || card.mdIds.includes(id))));
   }
 
   function openGroupDialog(index) {
     const card = CARDS[Number(index)];
     if (!card) return;
     $('#groupDialogTitle').textContent = card.name;
-    $('#groupDialogSummary').textContent = `该判定组在当前卡池包含 ${weightOf(card).toLocaleString('zh-CN')} 张记录；以下按多语言别名组归并为代表卡。它们的六项判定完全相同，猜中其中任意一张均算正确。`;
+    $('#groupDialogSummary').textContent = `该判定组在当前卡池包含 ${weightOf(card).toLocaleString('zh-CN')} 张记录；以下按卡片列出。它们的六项判定完全相同，猜中其中任意一张均算正确。`;
     const members = groupRepresentativeNames(card);
     $('#groupDialogList').innerHTML = members.map((member) => `<article class="group-card-entry"><img data-group-card-id="${member.id}" alt="${escapeAttr(member.name)} 卡图"><div><span>${escapeHtml(member.name)}</span><small>${escapeHtml(cardStats(card))}</small></div><button type="button" data-copy-name="${escapeAttr(member.name)}">复制卡名</button></article>`).join('');
-    $$('#groupDialogList img[data-group-card-id]').forEach((image, memberIndex) => setCardImage(image, { ...card, name: members[memberIndex].name, ids: [members[memberIndex].id] }));
+    $$('#groupDialogList img[data-group-card-id]').forEach((image, memberIndex) => setCardImage(image, { ...card, name: members[memberIndex].name, mdIds: undefined, ids: [members[memberIndex].id] }));
     if (!$('#groupDialog').open) $('#groupDialog').showModal();
   }
 
