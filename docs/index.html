@@ -7,7 +7,7 @@
   <meta name="description" content="游戏王大师决斗“卡片解码者”活动的在线分析、挑战推荐与模拟工具">
   <title>卡片解码者 · 在线求解器</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307101f'/%3E%3Cpath d='M32 8l19 11v22L32 52 13 41V19z' fill='none' stroke='%235eead4' stroke-width='4'/%3E%3Cpath d='M32 18v28M20 25l24 14M44 25L20 39' stroke='%237dd3fc' stroke-width='3'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="styles.css?v=20260929-8">
+  <link rel="stylesheet" href="styles.css?v=20261226-r1">
 </head>
 <body>
   <div class="ambient ambient-a"></div><div class="ambient ambient-b"></div>
@@ -26,7 +26,7 @@
       <div class="clue-showcase">
         <figure class="clue-card-slot clue-target-slot"><div class="clue-card-shell"><img id="clueTargetImage" src="ui-assets/card-elements/%E6%9C%AA%E7%9F%A5.png" alt="未知目标卡"></div><figcaption><span>目标卡</span><strong id="clueTargetName">未知</strong></figcaption></figure>
         <div class="field-grid" id="fieldGrid" aria-label="六项字段"></div>
-        <figure class="clue-card-slot clue-guess-slot is-empty" id="clueGuessSlot"><div class="clue-card-shell"><img id="clueGuessImage" alt="" hidden><div id="clueGuessEmpty" class="clue-card-empty">未指定</div></div><figcaption><span>猜测卡</span><strong id="clueGuessName">未指定</strong></figcaption></figure>
+        <figure class="clue-card-slot clue-guess-slot is-empty" id="clueGuessSlot"><div class="clue-card-shell"><img id="clueGuessImage" alt="" hidden><div id="clueGuessEmpty" class="clue-card-empty"><span>不一定要猜<br>符合已知条件的卡！</span></div></div><figcaption><span>猜测卡</span><strong id="clueGuessName"></strong></figcaption></figure>
       </div>
       <div class="reward-wrap" hidden aria-hidden="true">
         <div class="reward-track" id="rewardTrack" aria-label="奖励进度"></div>
@@ -48,8 +48,23 @@
     </section>
 
     <aside class="panel recommendation-panel">
-      <div class="section-heading compact"><div><p class="eyebrow">下一步</p><h2>推荐行动 <strong style="font-size:13px;font-weight:800;color:var(--accent)">求解策略已优化，推荐行动可能与旧版不同</strong></h2></div><select id="recommendMode" class="mode-select" aria-label="推荐模式"><option value="1.5" selected>★ 最大 Rényi 熵（α=1.5）</option><option value="2">最小期望剩余（α=2）</option><option value="1">最大信息增益（α=1）</option><option value="balanced">原策略（策略树）</option></select></div>
-      <div class="recommendation-card empty-state" id="recommendationCard"><img id="recommendImage" class="recommend-image" alt="" hidden><div class="recommend-heading"><button id="recommendTitle" class="recommend-title" type="button" disabled>录入初始揭示</button><button id="copyRecommendCard" class="quiet-btn copy-name-btn" type="button" hidden>复制卡名</button></div><p id="recommendReason">加入本题已经显示的字段，求解器会筛选候选并计算推荐挑战。</p><div class="recommend-card-stats" id="recommendCardStats" hidden></div></div>
+      <div class="section-heading compact"><div><p class="eyebrow">下一步</p><h2>推荐行动 <strong style="font-size:13px;font-weight:800;color:var(--accent)">求解策略已优化，推荐行动可能与旧版不同</strong></h2></div><div class="strategy-choice">
+        <select id="recommendMode" class="mode-select" aria-label="推荐策略及标准活动9题答完率" aria-describedby="rateInfo">
+          <option value="1.5" selected>★ 最大 Rényi 熵（α=1.5） · 99.905%</option>
+          <option value="2">最小期望剩余（α=2） · 99.756%</option>
+          <option value="1">最大信息增益（α=1） · 99.776%</option>
+          <option value="balanced">原策略（策略树） · 约 99.3%</option>
+        </select>
+        <button type="button" id="rateInfoBtn" aria-label="查看9题答完率说明" aria-expanded="false" aria-controls="rateInfo"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v2"/></svg></button>
+        <div id="rateInfo" hidden>百分比表示使用该策略，在 11 次提示、36 次挑战内答完全部 9 题的预计概率。</div>
+      </div></div>
+      <div class="recommendation-card empty-state" id="recommendationCard"><img id="recommendImage" class="recommend-image" alt="" hidden><div class="recommend-heading"><button id="recommendTitle" class="recommend-title" type="button" disabled>录入初始揭示</button><button id="copyRecommendCard" class="quiet-btn copy-name-btn" type="button" hidden>复制卡名</button></div>
+        <div id="recommendNotice" role="status" hidden>
+          <strong><span aria-hidden="true">⚠</span> 此卡不符合已知条件，属于正常推荐！</strong>
+          <span>求解器可能通过挑战其他卡来更快地锁定答案。</span>
+          <strong>游戏内请先取消筛选，否则可能搜索不到该卡。</strong>
+        </div>
+        <p id="recommendReason">加入本题已经显示的字段，求解器会筛选候选并计算推荐挑战。</p><div class="recommend-card-stats" id="recommendCardStats" hidden></div></div>
       <div class="metric-grid"><div><span>期望剩余</span><strong id="metricRemaining">—</strong></div><div><span>本次通关概率</span><strong id="metricSolve">—</strong></div><div><span>信息增益</span><strong id="metricInfo">—</strong></div></div>
       <div class="recommend-actions"><button class="calculate-btn" id="calculateBtn" type="button">计算最佳挑战</button><button class="quiet-btn" id="compareRecommendationsBtn" type="button">策略价值对比</button></div>
       <div class="calc-progress" id="calcProgress" hidden><span></span><em>正在比较合法挑战…</em></div><div class="alternatives" id="alternatives"></div>
@@ -133,7 +148,7 @@
     <div class="modal-card info-card">
       <header><div><p class="eyebrow">使用与判定说明</p><h2>常见问题及解答</h2></div><button id="faqCloseBtn" class="icon-btn" type="button" aria-label="关闭">×</button></header>
       <div class="faq-list">
-        <details open><summary>1. 为什么求解器会推荐不符合已知条件的卡？</summary><p>挑战卡不必是候选答案。某张卡虽然不符合已有线索，但它的六项特征可能更适合区分剩余候选，能够一次验证多个字段。求解器比较的是后续整体成功率和资源消耗，而不是只从候选答案中挑卡。</p></details>
+        <details open><summary>1. 为什么求解器会推荐不符合已知条件的卡？</summary><p>挑战卡不必是候选答案。比如，已经知道目标卡是暗属性，但种族、等级、攻击力和守备力还不确定。一张光属性的卡虽然不可能是答案，却可能一次试出多个特征，帮你排除大量候选卡，更快锁定答案。</p><p><strong>如果在游戏里搜不到推荐卡，请先取消筛选，再搜索卡名。</strong></p></details>
         <details><summary>2. 为什么候选只剩几张，求解器仍然建议使用提示？</summary><p>提示揭示的字段是随机的，但不消耗挑战次数。某些情况下，保留有限的挑战次数比立即猜测更有价值。求解器会综合当前候选分布、剩余题数和两类资源库存进行判断，并不固定采用“先提示”或“先挑战”。</p></details>
         <details><summary>3. 为什么候选只剩一张，推荐卡却不一定是这张卡？</summary><p>正常情况下，如果该候选确实可以直接通关，求解器应优先推荐它。若出现其他推荐，可能是多张卡属于相同判定组、数据库与活动卡池存在误差，或者录入的挑战反馈存在矛盾。建议展开判定组并检查活动记录。</p></details>
         <details><summary>4. 为什么有多张卡六项信息完全相同？</summary><p>游戏中存在六项判定完全相同的不同卡片。根据活动规则，只要选择其中任意一张进行挑战，就会被判定为正确答案。求解器会把这些卡归入同一个判定组。</p></details>
@@ -153,6 +168,7 @@
       <header><div><p class="eyebrow">项目沿革</p><h2>原始版本与更新记录</h2></div><button id="changelogCloseBtn" class="icon-btn" type="button" aria-label="关闭">×</button></header>
       <section class="origin-note"><span>原始版本 · 2026-09-24</span><h3>从活动规则到本地求解器</h3><p>项目最初用于研究《游戏王：大师决斗》“卡片解码者”活动，将六项卡片信息、提示与挑战资源抽象为有限时域决策问题，并提供候选筛选、行动推荐、测试模式和规模模拟。</p></section>
       <div class="changelog-list">
+        <article><time>2026-12-26</time><div><h3>补充推荐说明，修复本题重置</h3><p>推荐卡不符合已知条件时，卡名下方会提醒你取消游戏内筛选。策略菜单新增标准活动的预计答完率，常见问题补充了试探选卡的例子。重置本题会返还本题消耗的提示和挑战次数，保留前面各题的消耗。</p></div></article>
         <article><time>2026-12-26</time><div><h3>按剩余题数和资源动态推荐行动</h3><p>在大师决斗校准卡池使用默认策略（α = 1.5）时，求解器会比较提示和挑战对全部答完概率的影响。挑战次数仅够每题一次时，优先选择能直接答对的挑战卡。演练和规模测试同步更新。</p></div></article>
         <article><time>2026-12-24</time><div><h3>优化求解策略，加快首步推荐</h3><p>默认按最大 Rényi 熵（α = 1.5）推荐挑战卡，也可选择最小期望剩余、最大信息增益或原策略树。三种数学策略可直接读取预先计算的开局推荐卡和评价指标。每一步仍根据剩余题数、提示和挑战次数实时判断是否使用提示。</p></div></article>
         <article><time>2026-09-29</time><div><h3>界面与活动管理整理</h3><p>重组顶部导航和设置入口，活动配置改为独立窗口；六项线索、挑战反馈和数据库筛选统一字段顺序，规模测试新增按题累计提示统计，并持续完善活动轨迹浏览。</p></div></article>
@@ -185,7 +201,7 @@
     <figure><img id="imageViewerImage" alt=""><figcaption id="imageViewerCaption"></figcaption></figure>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="cards-data.js?v=20261221-1"></script><script src="presets.js"></script><script src="solver-core.js?v=20261221-2"></script><script src="simulation-worker-source.js?v=20261221-2"></script><script src="openings.js?v=e2-1"></script><script src="app.js?v=20261226-c1"></script>
+  <script src="cards-data.js?v=20261221-1"></script><script src="presets.js"></script><script src="solver-core.js?v=20261221-2"></script><script src="simulation-worker-source.js?v=20261221-2"></script><script src="openings.js?v=e2-1"></script><script src="app.js?v=20261226-r1"></script>
   <!-- Cloudflare Web Analytics -->
   <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"83ca65ed9d3246648e5c6740dfe02c33"}'></script>
   <!-- End Cloudflare Web Analytics -->

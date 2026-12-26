@@ -234,6 +234,7 @@ select:focus, input:focus { border-color: var(--sky); box-shadow: 0 0 0 3px rgba
 .form-footer .form-help { max-width: 580px; }
 
 .recommendation-panel { align-self: start; }
+.recommendation-panel .section-heading { flex-wrap: wrap; gap: 8px; }
 .recommend-actions { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; }
 .recommend-actions .calculate-btn { width:100%; }
 .mode-guide { min-height: 2.7em; margin: -7px 2px 10px; color: var(--muted); font-size: .72rem; line-height: 1.55; }
@@ -879,3 +880,35 @@ html[data-theme="light"] .feedback-toggle.is-on { color:#171704; background:line
 @media (max-width:1500px) { .topbar { display:grid; grid-template-columns:auto minmax(180px,1fr) 170px auto; grid-template-areas:"identity creator triple video" "actions actions actions actions"; } .top-nav-actions { justify-content:flex-end; } }
 @media (max-width:900px) { .topbar { display:grid; grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"identity video" "creator creator" "triple actions"; } }
 @media (max-width:700px) { .topbar { display:flex; align-items:flex-start; flex-wrap:wrap; } }
+
+/* Search guidance and the standard 9-puzzle benchmark */
+:root { --search-note:#ff7878; --recommend-note:#ffd65a; --recommend-action:#ffac65; }
+html[data-theme="light"] { --search-note:#bd1927; --recommend-note:#a65300; --recommend-action:#b43c00; }
+.clue-guess-slot .clue-card-shell { container-type:inline-size; }
+#clueGuessEmpty {
+  color:var(--search-note); text-align:center; letter-spacing:0;
+  font-size:18px; font-size:clamp(11px,9.1cqi,20px); font-weight:800; line-height:1.65;
+}
+#clueGuessName:empty::before { content:"\00a0"; }
+#recommendNotice {
+  display:grid; gap:4px; margin:6px 0 0; color:var(--text);
+  font-size:.86rem; line-height:1.6; overflow-wrap:anywhere;
+}
+#recommendNotice strong { color:var(--recommend-note); font-weight:800; }
+#recommendNotice strong:last-child { color:var(--recommend-action); }
+.faq-list p + p { padding-top:0; color:var(--search-note); }
+.strategy-choice {
+  position:relative; display:flex; align-items:center; gap:4px; width:100%; min-width:0;
+}
+#recommendMode { max-width:100%; min-width:0; flex:1; padding-inline:6px; font-size:clamp(12px, .95vw, 14px); }
+#rateInfoBtn {
+  display:grid; place-items:center; width:28px; height:32px; padding:0;
+  flex:none; background:none; color:var(--sky); border:0; border-radius:6px;
+}
+#rateInfoBtn:is(:hover,:focus-visible,[aria-expanded="true"]) { color:var(--text); background:var(--surface-2); }
+#rateInfo {
+  position:absolute; z-index:4; top:100%; right:0; width:min(100%,360px);
+  padding:14px 16px; font-size:.83rem; line-height:1.65; color:var(--text);
+  background:var(--bg); box-shadow:var(--shadow); border:1px solid var(--line-strong); border-radius:10px;
+}
+@media(max-width:360px) { #recommendMode { font-size:11px; padding-inline:2px; } }

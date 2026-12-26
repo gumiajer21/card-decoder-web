@@ -661,7 +661,6 @@
     $('#themeSelect').value = state.theme || 'dark';
     state.imageQuality = ['off', 'zh'].includes(state.imageQuality) ? state.imageQuality : 'off';
     $('#imageQualitySelect').value = state.imageQuality;
-    $('#calculateBtn').disabled = state.solved || state.challenges <= 0 || candidateCache.length === 0;
     $('#undoBtn').disabled = undoStack.length === 0;
     $('#solvedBanner').hidden = !state.solved;
     $('#nextPuzzleBtn').textContent = state.puzzle >= config.puzzles ? '完成活动' : '进入下一题';
@@ -725,7 +724,7 @@
     const hasGuess = selectedGuess != null && CARDS[selectedGuess];
     guessSlot.classList.toggle('is-empty', !hasGuess); $('#clueGuessEmpty').hidden = Boolean(hasGuess);
     if (hasGuess) { const guess = CARDS[selectedGuess]; setCardImage(guessImage, guess, true, elementAsset('未知.png')); $('#clueGuessName').textContent = guess.name; }
-    else { clearCardImageRequest(guessImage); guessImage.hidden = true; $('#clueGuessName').textContent = '未指定'; }
+    else { clearCardImageRequest(guessImage); guessImage.hidden = true; $('#clueGuessName').textContent = ''; }
   }
 
   function renderRewards() {
@@ -1158,12 +1157,15 @@
   }
 
   function clearRecommendation() {
+    // Discard in-flight results if clues change before the calculation finishes.
     calculationToken++;
     $('#calcProgress').hidden = true;
     $('#calculateBtn').textContent = '计算最佳挑战';
+    $('#calculateBtn').disabled = state.solved || state.challenges <= 0 || candidateCache.length === 0;
     lastRecommendations = [];
     lastQuickMetrics = [];
     lastAdvice = null;
+    $('#recommendNotice').hidden = true;
     $('#recommendationCard').classList.add('empty-state');
     $('#recommendTitle').textContent = state.known && Object.keys(state.known).length ? '等待计算' : '录入初始揭示';
     $('#recommendTitle').disabled = true;
@@ -1996,6 +1998,9 @@
     const equivalentChoices = hint.equivalentChoices || [];
     const chooseAny = !recommendHint && equivalentChoices.length > 1;
     lastAdvice = { ...hint, recommendHint };
+    // Search filters use the specific revealed values, not partial challenge matches.
+    $('#recommendNotice').hidden = recommendHint || chooseAny || !FIELDS.some(({key, prop}) =>
+      state.known[key] && card[prop] !== Number(state.known[key].value));
     $('#recommendationCard').classList.remove('empty-state');
     $('#recommendTitle').textContent = recommendHint ? '先使用1次提示' : chooseAny ? `以下 ${equivalentChoices.length} 张任选其一` : card.name;
     $('#recommendTitle').disabled = recommendHint || chooseAny;
@@ -2700,6 +2705,27 @@
     $('#feedbackCancelBtn').addEventListener('click', () => $('#feedbackDialog').close());
     $('#calculateBtn').addEventListener('click', calculateRecommendations);
     $('#compareRecommendationsBtn').addEventListener('click', () => { const seeds=lastRecommendations.slice(0,4).map((item)=>item.index); if(!seeds.length&&selectedGuess==null){toast('请先计算推荐，或在挑战区选择一张卡。');return;} openChallengeComparison(seeds.length?seeds:[selectedGuess]); });
+    const infoButton = $('#rateInfoBtn'), info = $('#rateInfo');
+    let pinned = false;
+    function showRateInfo(open) {
+      info.hidden = !open;
+      infoButton.setAttribute('aria-expanded', String(open));
+      if (!open) pinned = false;
+    }
+    infoButton.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'mouse') showRateInfo(true);
+    });
+    infoButton.parentElement.addEventListener('pointerleave', () => {
+      if (!pinned) showRateInfo(false);
+    });
+    infoButton.addEventListener('click', () => { pinned = !pinned; showRateInfo(pinned); });
+    document.addEventListener('pointerdown', event => {
+      if (!info.hidden && !info.contains(event.target) && !infoButton.contains(event.target)) showRateInfo(false);
+    });
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !info.hidden) showRateInfo(false);
+    });
+    infoButton.addEventListener('blur', event => { if (!info.contains(event.relatedTarget)) showRateInfo(false); });
     $('#recommendMode').addEventListener('change', () => {  clearRecommendation(); calculateRecommendations(); });
     $('#recommendTitle').addEventListener('click', () => {
       const index = Number($('#recommendTitle').dataset.cardIndex);
@@ -2778,13 +2804,18 @@
       toast('已撤销上一步。');
     });
     $('#resetPuzzleBtn').addEventListener('click', () => {
-      if (!confirm('重置本题会移除本题线索、挑战记录和本题得分，是否继续？')) return;
+      if (!confirm('重置本题会清除本题线索、记录和得分，并返还本题消耗的提示和挑战次数。是否继续？')) return;
       pushUndo();
+      // Only a reset refunds paid actions. Advancing also clears logs, but keeps the deductions.
+      for (const log of state.logs) {
+        if (log.type === 'challenge') state.challenges++;
+        if (log.type === 'reveal' && log.source === 'hint') state.hints++;
+      }
       state.totalScore = Math.max(0, state.totalScore - state.puzzleScore);
       if (isPremiumPuzzle()) state.premiumScore = Math.max(0, state.premiumScore - state.puzzleScore);
       else state.progressScore = Math.max(0, state.progressScore - state.puzzleScore);
       state.activityHistory = (state.activityHistory || []).filter((item) => item.puzzle !== state.puzzle || item.activityId !== state.activityId);
-      resetPuzzle(false);
+      clearPuzzle();
       syncCurrentActivityHistory();
       if (testSession) seedTestInitialReveal(testSession.initialField || 'random');
       render();
@@ -2800,7 +2831,7 @@
     });
     $('#nextPuzzleBtn').addEventListener('click', () => {
       if (state.puzzle >= state.config.puzzles) { $('#solvedBanner').hidden = true; toast(`活动完成：高价值 ${state.premiumScore}，后段匹配 ${state.progressScore}。`); return; }
-      pushUndo(); state.puzzle += 1; resetPuzzle(true);
+      pushUndo(); state.puzzle += 1; clearPuzzle();
       if (testSession) { testSession.targetIndex = randomWeightedIndex(state.pool); testSession.revealed = false; seedTestInitialReveal(testSession.initialField || 'random'); }
       render();
     });
@@ -2882,9 +2913,8 @@
     });
   }
 
-  function resetPuzzle(keepScore) {
-    if (!keepScore) state.puzzleScore = 0;
-    else state.puzzleScore = 0;
+  function clearPuzzle() {
+    state.puzzleScore = 0;
     state.known = {};
     state.matchedMask = 0;
     state.logs = [];
