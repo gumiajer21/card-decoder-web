@@ -17,7 +17,7 @@
     <nav class="top-nav-actions" aria-label="工具与模式"><button id="testModeBtn" type="button"><span aria-hidden="true">◉</span>演练模式</button><button id="gameModeBtn" type="button" hidden>小游戏模式</button><button id="simulationBtn" type="button"><span aria-hidden="true">▦</span>规模测试</button><button id="settingsBtn" type="button"><span aria-hidden="true">⚙</span>设置</button></nav>
   </header>
 
-  <aside class="notice-ticker" aria-label="使用提示"><span class="notice-label">告示</span><div class="notice-viewport"><p>本工具改变不了玩家气运；如果遇到冷门卡，或随机到信息价值较低的提示，可能导致猜出所需次数增加。本工具只能提升长期整体期望，求解题数较少时结果方差可能很大。<strong>如有疑惑，可查看网站内置的常见问题解答。</strong>最近更新于 2026-12-24。</p></div></aside>
+  <aside class="notice-ticker" aria-label="使用提示"><span class="notice-label">告示</span><div class="notice-viewport"><p>本工具改变不了玩家气运；如果遇到冷门卡，或随机到信息价值较低的提示，可能导致猜出所需次数增加。本工具只能提升长期整体期望，求解题数较少时结果方差可能很大。<strong>如有疑惑，可查看网站内置的常见问题解答。</strong>最近更新于 2026-12-26。</p></div></aside>
 
   <main class="workspace">
     <section class="panel state-panel">
@@ -153,6 +153,7 @@
       <header><div><p class="eyebrow">项目沿革</p><h2>原始版本与更新记录</h2></div><button id="changelogCloseBtn" class="icon-btn" type="button" aria-label="关闭">×</button></header>
       <section class="origin-note"><span>原始版本 · 2026-09-24</span><h3>从活动规则到本地求解器</h3><p>项目最初用于研究《游戏王：大师决斗》“卡片解码者”活动，将六项卡片信息、提示与挑战资源抽象为有限时域决策问题，并提供候选筛选、行动推荐、测试模式和规模模拟。</p></section>
       <div class="changelog-list">
+        <article><time>2026-12-26</time><div><h3>按剩余题数和资源动态推荐行动</h3><p>在大师决斗校准卡池使用默认策略（α = 1.5）时，求解器会比较提示和挑战对全部答完概率的影响。挑战次数仅够每题一次时，优先选择能直接答对的挑战卡。演练和规模测试同步更新。</p></div></article>
         <article><time>2026-12-24</time><div><h3>优化求解策略，加快首步推荐</h3><p>默认按最大 Rényi 熵（α = 1.5）推荐挑战卡，也可选择最小期望剩余、最大信息增益或原策略树。三种数学策略可直接读取预先计算的开局推荐卡和评价指标。每一步仍根据剩余题数、提示和挑战次数实时判断是否使用提示。</p></div></article>
         <article><time>2026-09-29</time><div><h3>界面与活动管理整理</h3><p>重组顶部导航和设置入口，活动配置改为独立窗口；六项线索、挑战反馈和数据库筛选统一字段顺序，规模测试新增按题累计提示统计，并持续完善活动轨迹浏览。</p></div></article>
         <article><time>2026-09-28</time><div><h3>游戏化线索区与可选中文卡图</h3><p>六项信息改为目标卡、判定横条和猜测卡三栏展示；中文高清卡图通过 CDN 按需下载并缓存在浏览器中，默认仍使用轻量仿卡。</p></div></article>
@@ -184,7 +185,7 @@
     <figure><img id="imageViewerImage" alt=""><figcaption id="imageViewerCaption"></figcaption></figure>
   </dialog>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
-  <script src="cards-data.js?v=20261221-1"></script><script src="presets.js"></script><script src="solver-core.js?v=20261221-2"></script><script src="simulation-worker-source.js?v=20261221-2"></script><script src="openings.js?v=e2-1"></script><script src="app.js?v=e2-1"></script>
+  <script src="cards-data.js?v=20261221-1"></script><script src="presets.js"></script><script src="solver-core.js?v=20261221-2"></script><script src="simulation-worker-source.js?v=20261221-2"></script><script src="openings.js?v=e2-1"></script><script src="app.js?v=20261226-c1"></script>
   <!-- Cloudflare Web Analytics -->
   <script type="module" src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"83ca65ed9d3246648e5c6740dfe02c33"}'></script>
   <!-- End Cloudflare Web Analytics -->

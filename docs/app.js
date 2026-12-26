@@ -1158,6 +1158,9 @@
   }
 
   function clearRecommendation() {
+    calculationToken++;
+    $('#calcProgress').hidden = true;
+    $('#calculateBtn').textContent = '计算最佳挑战';
     lastRecommendations = [];
     lastQuickMetrics = [];
     lastAdvice = null;
@@ -1481,6 +1484,124 @@
   }
   const openingBook = window.DECODER_OPENINGS?.id===poolId(CARDS) ? window.DECODER_OPENINGS : null;
 
+  // Exact candidate-list lookup avoids false matches after undo, import or manual guesses.
+  function decodeResourcePolicy(raw, cards) {
+    if (raw?.version !== 1 || raw.id !== poolId(cards)) return null;
+    try {
+      function decode(text, Type) {
+        const bytes = atob(text);
+        const view = new Uint8Array(bytes.length);
+        for (let i=0; i<bytes.length; i++) view[i]=bytes.charCodeAt(i);
+        return new Type(view.buffer);
+      }
+      const offset=decode(raw.offset,Uint32Array), index=decode(raw.index,Uint16Array);
+      const node=decode(raw.node,Uint32Array), edge=decode(raw.edge,Uint16Array);
+      const tie=decode(raw.tie,Float64Array), value=decode(raw.value,Float64Array);
+      if (offset.at(-1)!==index.length || node.at(-1)!==edge.length ||
+          node.length!==tie.length*4 || value.length!==10*28*19) return null;
+      const mass=new Uint32Array(node.length/8);
+      for(let i=1;i<mass.length;i++){
+        const p=8*i;
+        mass[i]=node[p]+node[p+1];
+        for(let k=node[p+5];k<node[p+6];k+=2)mass[i]+=mass[edge[k]]*edge[k+1];
+      }
+      return {offset,index,node,edge,tie,value,mass};
+    } catch { return null; }
+  }
+  // Load separately so the card database and controls work on slow connections.
+  let resourcePolicy = null;
+  let resourceLoading = null;
+  function loadResourcePolicy() {
+    if (resourceLoading) return resourceLoading;
+    resourceLoading = new Promise(resolve => {
+      const script = document.createElement('script');
+      script.src = 'resource-policy.js?v=20261226-1';
+      script.async = true;
+      script.onload = () => {
+        resourcePolicy = decodeResourcePolicy(window.DECODER_RESOURCE_POLICY, CARDS);
+        delete window.DECODER_RESOURCE_POLICY;
+        script.remove();
+        resolve();
+      };
+      script.onerror = () => { script.remove(); resolve(); };
+      document.head.append(script);
+    });
+    return resourceLoading;
+  }
+
+  async function waitForPolicy() {
+    let timeout;
+    await Promise.race([loadResourcePolicy(), new Promise(resolve => { timeout = setTimeout(resolve, 12000); })]);
+    clearTimeout(timeout);
+    if (!resourcePolicy) toast('动态资源数据暂不可用，本次采用备用策略。');
+    return resourcePolicy;
+  }
+
+  function resourceState(book,ids,mask,used,hints,challenges,remaining) {
+    const s=challenges-remaining;
+    if (!book || !mask || ids.length<2 || remaining<1 || remaining>9 ||
+        s<0 || s>27 || hints<0 || hints>18 || ![s,hints,remaining].every(Number.isInteger)) return null;
+    const {index,offset}=book;
+    let lo=0,hi=offset.length-1;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1, p=offset[mid];
+      let diff=index[p]-mask || (offset[mid+1]-p-3)-ids.length;
+      for(let j=0;!diff && j<ids.length;j++)diff=index[p+3+j]-ids[j];
+      if(diff<0)lo=mid+1;
+      else if(diff>0)hi=mid;
+      else return used.has(index[p+2])?null:{node:index[p+1],index:index[p+2]};
+    }
+    return null;
+  }
+
+  // V stores the probability of completing future puzzles. Intermediate values
+  // include the target mass of this node, so child sums need no normalization.
+  function resourceHint(book,root,hints,challenges,remaining) {
+    if (!hints) return false;
+    const {node,edge,tie,value}=book, memo=new Map();
+    let use=false;
+    function visit(i,s,h){
+      const j=((remaining-1)*28+s)*19+h,key=i*532+s*19+h;
+      if(memo.has(key))return memo.get(key);
+      const p=i*8,m=node[p+3];
+      let c=(s?node[p]:node[p+4])*value[j],t=0;
+      if(s){
+        c+=node[p+1]*value[j-19];
+        for(let k=node[p+5];k<node[p+6];k+=2)c+=edge[k+1]*visit(edge[k],s-1,h);
+      }
+      if(h&&m){
+        t=node[p+2]*value[j-1];
+        for(let k=node[p+6];k<node[p+7];k+=2)t+=edge[k+1]*visit(edge[k],s,h-1);
+        t/=m;
+      }
+      const eps=1e-14*book.mass[i];
+      const hint=h&&m&&(t>c+eps || (Math.abs(t-c)<=eps && (!s||tie[i*2]<.75*Math.sqrt(h/s)*tie[i*2+1])));
+      if(i===root)use=!!hint;
+      const best=hint?t:c;memo.set(key,best);return best;
+    }
+    visit(root,challenges-remaining,hints);
+    return use;
+  }
+
+  // With no spare challenges, a miss makes full completion impossible.
+  // Include equivalent answers under the special number rule.
+  function directAnswer(cards,weights,ids,used,match) {
+    let best=null,score=0;
+    const bins=new Map();
+    for(const i of ids){
+      const t=cards[i],key=[t.b,t.a,t.r,t.atk,t.def].join(',');
+      if(!bins.has(key))bins.set(key,[]);
+      bins.get(key).push(i);
+    }
+    for(const group of bins.values())for(const i of group){
+      if(used.has(i))continue;
+      let w=0;
+      for(const j of group)if(match(cards[j],cards[i])===63)w+=weights[j];
+      if(w>score || (w===score&&i<best)){score=w;best=i}
+    }
+    return best;
+  }
+
   function feedbackScorer(alpha) {
     const masses = new Float64Array(1 << 19);
     const keys = [];
@@ -1532,11 +1653,11 @@
 
   // E2 uses order 1.5 to compare the selected challenge with a random hint,
   // regardless of the ranking used to select that card.
-  function e2Hint(cards, weights, ids, mask, hints, challenges, remaining, index, match, opening) {
+  function e2Hint(cards, weights, ids, mask, hints, challenges, remaining, index, match, opening, lambda=1) {
     if (ids.length <= 1 || mask === 63 || hints <= 0 || challenges <= 0) return false;
     const free = challenges - remaining;
     if (free <= 0) return true;
-    if (opening) return opening.hint + 1e-9 < Math.sqrt(hints/free)*opening.challenge;
+    if (opening) return opening.hint + 1e-9 < lambda*Math.sqrt(hints/free)*opening.challenge;
     const unknown = ['b','a','r','n','atk','def'].filter((_,i)=>!(mask & (1<<i)));
     const guess = cards[index];
     const total = ids.reduce((s,i)=>s+weights[i],0);
@@ -1553,14 +1674,19 @@
       return sum/total;
     }
     const h = unknown.reduce((s,f)=>s+power(f),0)/unknown.length;
-    return h*h + 1e-9 < Math.sqrt(hints/free)*power(null)**2;
+    return h*h + 1e-9 < lambda*Math.sqrt(hints/free)*power(null)**2;
   }
 
   function workerDecision(cards,weights,universe,candidates,knownMask,matchedMask,guessed,hints,challenges,puzzle,config,diagnostics,cache,strategy) {
     const alpha=Number(strategy);
+    const remaining=config.puzzles-puzzle+1;
+    const policy=alpha===1.5?resourceState(workerPolicy,candidates,knownMask,guessed,hints,challenges,remaining):null;
+    const forced=alpha===1.5&&challenges===remaining&&candidates.length>1;
     const opening=openingRow(cards,candidates,knownMask,guessed,alpha,workerBook);
     let index=candidates[0];
-    if(opening) {index=opening.indices[0];diagnostics.cacheHits++;}
+    if(forced)index=directAnswer(cards,weights,candidates,guessed,matchMask)??index;
+    else if(policy){index=policy.index;diagnostics.cacheHits++;}
+    else if(opening) {index=opening.indices[0];diagnostics.cacheHits++;}
     else if (candidates.length>1 && alpha) {
       const key=alpha+'|'+candidates.join(',')+'|'+[...guessed].join(',');
       if (cache.has(key)) { index=cache.get(key); diagnostics.cacheHits++; }
@@ -1574,7 +1700,8 @@
       const tree=decision(cards,weights,universe,candidates,knownMask,matchedMask,guessed,hints,challenges,puzzle,config,diagnostics,cache);
       index=treeChallenge(tree,compare)??index;
     }
-    const use=e2Hint(cards,weights,candidates,knownMask,hints,challenges,config.puzzles-puzzle+1,index,matchMask,opening);
+    const use=policy?resourceHint(workerPolicy,policy.node,hints,challenges,remaining):
+      e2Hint(cards,weights,candidates,knownMask,hints,challenges,remaining,index,matchMask,opening,alpha===1.5 ? .75 : 1);
     return {action:use?{type:'hint'}:{type:'challenge',index}};
   }
 
@@ -1588,13 +1715,24 @@
     $('#calcProgress').hidden = false;
     $('#alternatives').innerHTML = '';
     const alpha = Number($('#recommendMode').value) || 0;
+    if (alpha === 1.5 && state.pool === 'md' && !resourcePolicy && candidateCache.length > 1 && state.hints && Object.keys(state.known).length) {
+      $('#calcProgress em').textContent = '正在加载动态资源数据…';
+      await waitForPolicy();
+      if (token !== calculationToken) return;
+    }
     const candidates = [...candidateCache];
     const scorer = alpha && candidates.length > 1 ? feedbackScorer(alpha) : null;
     const total = candidateMass(candidates);
     const alreadyGuessed = new Set(state.logs.filter((log) => log.type === 'challenge').map((log) => log.guess));
     const knownMask=FIELDS.reduce((m,f)=>state.known[f.key]?m|f.bit:m,0);
     const opening=fullScan===true || state.pool!=='md' ? null : openingRow(CARDS,candidates,knownMask,alreadyGuessed,alpha,openingBook);
-    const actions = opening ? opening.indices : [];
+    const remaining=state.config.puzzles-state.puzzle+1;
+    const weights=CARDS.map(c=>weightOf(c));
+    const policy=alpha===1.5&&state.pool==='md'?resourceState(resourcePolicy,candidates,knownMask,alreadyGuessed,state.hints,state.challenges,remaining):null;
+    const forced=alpha===1.5&&state.challenges===remaining&&candidates.length>1
+      ? directAnswer(CARDS,weights,candidates,alreadyGuessed,matchMask) : null;
+    const actions = opening ? [...opening.indices] : [];
+    if(opening&&forced!=null&&!actions.includes(forced))actions.push(forced);
     if (!opening) for (let i = 0; i < CARDS.length; i += 1) if (weightOf(CARDS[i]) > 0 && !alreadyGuessed.has(i)) actions.push(i);
     const oldMask = state.matchedMask;
     const oldCount = popcount(oldMask);
@@ -1684,7 +1822,7 @@
     const policyDecision = !alpha && candidates.length>1
       ? tryExactBellman(candidates, alreadyGuessed) || tryRestrictedPolicy(candidates, alreadyGuessed, quick)
       : null;
-    const treeIndex=treeChallenge(policyDecision,compareObjectiveVectors);
+    const treeIndex=forced ?? treeChallenge(policyDecision,compareObjectiveVectors);
     if (treeIndex != null) {
       let exactItem = finalists.find((item) => item.index === treeIndex);
       if (!exactItem) {
@@ -1698,9 +1836,10 @@
     }
     lastRecommendations = finalists.slice(0, 6);
     if (token !== calculationToken) return;
-    const mask=FIELDS.reduce((m,f)=>state.known[f.key]?m|f.bit:m,0);
-    const use=e2Hint(CARDS,CARDS.map(c=>weightOf(c)),candidates,mask,state.hints,state.challenges,
-      state.config.puzzles-state.puzzle+1,lastRecommendations[0].index,matchMask,opening);
+    const use=policy&&(forced!=null||policy.index===lastRecommendations[0].index)
+      ? resourceHint(resourcePolicy,policy.node,state.hints,state.challenges,remaining)
+      : e2Hint(CARDS,weights,candidates,knownMask,state.hints,state.challenges,remaining,
+          lastRecommendations[0].index,matchMask,opening,alpha===1.5 ? .75 : 1);
     const advice = { use, ...expectedHintMetrics(candidates, total) };
     renderRecommendation(lastRecommendations, advice);
     $('#calcProgress').hidden = true;
@@ -2135,7 +2274,7 @@
     const hardwareCap = Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4));
     [...$('#simulationParallel').options].forEach((option)=>{option.disabled=Number(option.value)>hardwareCap;});
     if (Number($('#simulationParallel').value) > hardwareCap) $('#simulationParallel').value=String([8,4,2,1].find((value)=>value<=hardwareCap));
-    $('#simulationConfigSummary').textContent = `${config.puzzles} 题；全活动提示 ${config.totalHints} 次、挑战 ${config.totalChallenges} 次。每一步使用与实操相同的策略树。当前设备最多开放 ${hardwareCap} 路并行，推荐 4 路以平衡速度和内存。`;
+    $('#simulationConfigSummary').textContent = `${config.puzzles} 题；全活动提示 ${config.totalHints} 次、挑战 ${config.totalChallenges} 次。采用主界面选中的推荐策略。当前设备最多开放 ${hardwareCap} 路并行，推荐 4 路以平衡速度和内存。`;
     if (simulationSnapshot) { renderSimulationSnapshot(simulationSnapshot); renderSimulationWorkers(simulationSnapshot); }
     $('#runSimulationBtn').textContent = simulationRunning ? '停止后台测试' : '开始模拟';
     $('#simulationDialog').showModal();
@@ -2416,9 +2555,9 @@
       .replace('}return{solved,hintsUsed,challengesUsed,matchedItems};}', '}return{solved,hintsUsed,challengesUsed,matchedItems,hintByPuzzle};}');
     if (!instrumented.includes('hintByPuzzle[puzzle-1]') || !instrumented.includes('matchedItems,hintByPuzzle')) throw new Error('规模测试提示统计脚本未能加载。');
     const program=instrumented.replace('const rec=decision(cards,weights,universe,candidates,knownMask,matchedMask,guessed,hints,challenges,puzzle,config,diagnostics,cache)', 'const rec=workerDecision(cards,weights,universe,candidates,knownMask,matchedMask,guessed,hints,challenges,puzzle,config,diagnostics,cache,strategy)')
-      .replace('const {cards,config,pool,rounds}=data,',"const {cards,config,pool,rounds}=data;strategy=data.strategy;workerBook=pool==='md'?data.book:null;const ");
+      .replace('const {cards,config,pool,rounds}=data,',"const {cards,config,pool,rounds}=data;strategy=data.strategy;workerBook=pool==='md'?data.book:null;workerPolicy=pool==='md'?data.policy:null;const ");
     if(!program.includes('const rec=workerDecision('))throw Error('挑战策略加载失败');
-    return program+'\nlet workerScorer,workerBook,strategy;\n'+[openingRow,feedbackScorer,compareFeedback,feedbackPick,treeChallenge,e2Hint,workerDecision].join('\n');
+    return program+'\nlet workerScorer,workerBook,workerPolicy,strategy;\n'+[resourceState,resourceHint,directAnswer,openingRow,feedbackScorer,compareFeedback,feedbackPick,treeChallenge,e2Hint,workerDecision].join('\n');
   }
 
   function renderSimulationSnapshot(snapshot) {
@@ -2431,7 +2570,7 @@
     $('#simulationProgress strong').textContent=type==='complete'?`已完成 ${completed}/${total}`:type==='cancelled'?`已停止，完成 ${completed}/${total}`:runningText;
     const d=summary.diagnostics,distribution=summary.distribution||[];
     renderHintStatistics(snapshot);
-    $('#simulationResults').innerHTML=`<div class="simulation-live"><strong>${type==='complete'?'测试完成':type==='cancelled'?'测试已停止':'后台计算中'}</strong><span>已完成 ${summary.count} / ${total} 个活动</span>${current?`<small>正在进行：第 ${current.round} 个活动，第 ${current.puzzle} 题；本轮已用 ${current.hintsUsed} 提示、${current.challengesUsed} 挑战</small>`:''}</div><div class="result-grid"><article><span>实时平均解题数</span><strong>${summary.meanSolved.toFixed(2)} / ${state.config.puzzles}</strong><small>95%区间 ${summary.solvedLow.toFixed(2)}–${summary.solvedHigh.toFixed(2)} · P10 ${summary.p10} · P50 ${summary.p50} · P90 ${summary.p90}</small></article><article><span>实时全题完成率</span><strong>${formatPercent(summary.completion)}</strong><small>Wilson 95%区间 ${formatPercent(summary.completionLow)}–${formatPercent(summary.completionHigh)}</small></article><article><span>平均首次相符项</span><strong>${summary.matchedItems.toFixed(2)}</strong><small>只统计挑战首次猜中的项目</small></article><article><span>平均资源消耗</span><strong>${summary.challengesUsed.toFixed(2)} 挑战</strong><small>${summary.hintsUsed.toFixed(2)} 提示</small></article><article><span>求解层级</span><strong>深度3：${d.depth3Calls}</strong><small>精确 ${d.exactCalls} · 深度2 ${d.depth2Calls} · 降级 ${d.fallbackCalls}</small></article><article><span>运行统计</span><strong>${summary.elapsed.toFixed(1)} 秒</strong><small>${d.solverCalls} 次求解 · ${d.cacheHits} 次缓存 · ${d.hintDecisions} 次提示</small></article></div><div class="histogram">${distribution.map(item=>`<div><span>解出${item.solved}题</span><i><b style="width:${item.count/Math.max(1,summary.count)*100}%"></b></i><strong>${item.count}</strong></div>`).join('')}</div><p class="simulation-disclaimer">测试在独立后台线程运行，关闭窗口不会中断；重新打开“规模测试”可查看最新进度。每一步使用与实操相同的策略树，结果评估当前策略，但不构成全局最优证明。</p>`;
+    $('#simulationResults').innerHTML=`<div class="simulation-live"><strong>${type==='complete'?'测试完成':type==='cancelled'?'测试已停止':'后台计算中'}</strong><span>已完成 ${summary.count} / ${total} 个活动</span>${current?`<small>正在进行：第 ${current.round} 个活动，第 ${current.puzzle} 题；本轮已用 ${current.hintsUsed} 提示、${current.challengesUsed} 挑战</small>`:''}</div><div class="result-grid"><article><span>实时平均解题数</span><strong>${summary.meanSolved.toFixed(2)} / ${state.config.puzzles}</strong><small>95%区间 ${summary.solvedLow.toFixed(2)}–${summary.solvedHigh.toFixed(2)} · P10 ${summary.p10} · P50 ${summary.p50} · P90 ${summary.p90}</small></article><article><span>实时全题完成率</span><strong>${formatPercent(summary.completion)}</strong><small>Wilson 95%区间 ${formatPercent(summary.completionLow)}–${formatPercent(summary.completionHigh)}</small></article><article><span>平均首次相符项</span><strong>${summary.matchedItems.toFixed(2)}</strong><small>只统计挑战首次猜中的项目</small></article><article><span>平均资源消耗</span><strong>${summary.challengesUsed.toFixed(2)} 挑战</strong><small>${summary.hintsUsed.toFixed(2)} 提示</small></article>${snapshot.strategy==='balanced'?`<article><span>求解层级</span><strong>深度3：${d.depth3Calls}</strong><small>精确 ${d.exactCalls} · 深度2 ${d.depth2Calls} · 降级 ${d.fallbackCalls}</small></article>`:`<article><span>行动统计</span><strong>${d.challengeDecisions} 次挑战</strong><small>${d.hintDecisions} 次提示</small></article>`}<article><span>运行统计</span><strong>${summary.elapsed.toFixed(1)} 秒</strong><small>${d.challengeDecisions+d.hintDecisions} 次决策 · ${d.cacheHits} 次缓存命中</small></article></div><div class="histogram">${distribution.map(item=>`<div><span>解出${item.solved}题</span><i><b style="width:${item.count/Math.max(1,summary.count)*100}%"></b></i><strong>${item.count}</strong></div>`).join('')}</div><p class="simulation-disclaimer">测试在独立后台线程运行，关闭窗口不会中断；重新打开“规模测试”可查看最新进度。测试使用开始时选中的推荐策略，结果仅供参考。</p>`;
   }
 
   function renderSimulationWorkers(snapshot) {
@@ -2445,11 +2584,22 @@
     }
   }
 
-  function runSimulation() {
+  async function runSimulation() {
     if (simulationRunning) { simulationWorkers.forEach(({worker})=>worker.postMessage({type:'cancel'})); $('#runSimulationBtn').textContent='正在停止…'; return; }
     const rounds = clampInt($('#simulationRounds').value, 1, 500, 50);
     const pool = $('#simulationPool').value;
     const config = normalizeConfig(state.config);
+    const strategy = $('#recommendMode').value;
+    const dynamic = pool === 'md' && Number(strategy) === 1.5;
+    const runButton = $('#runSimulationBtn');
+    if (runButton.disabled) return;
+    if (dynamic && !resourcePolicy) {
+      runButton.disabled = true;
+      runButton.textContent = '正在加载动态资源数据…';
+      await waitForPolicy();
+      runButton.disabled = false;
+      if (!$('#simulationDialog').open) { runButton.textContent = '开始模拟'; return; }
+    }
     const hardwareCap = Math.max(1, Math.min(8, navigator.hardwareConcurrency || 4));
     const parallel = Math.min(rounds, hardwareCap, clampInt($('#simulationParallel').value, 1, 8, 4));
     simulationRunning = true;
@@ -2474,6 +2624,7 @@
       worker.onmessage=({data})=>{
         parts[index]=data;
         const combined=combinedSimulationSnapshot(parts,rounds,config);
+        combined.strategy = strategy;
         simulationSnapshot=combined;renderSimulationSnapshot(combined);renderSimulationWorkers(combined);
         if(parts.every((part)=>part&&['complete','cancelled','error'].includes(part.type))){
           simulationRunning=false;$('#runSimulationBtn').textContent='重新开始';simulationWorkers.forEach((item)=>item.worker.terminate());simulationWorkers=[];URL.revokeObjectURL(simulationWorkerUrl);simulationWorkerUrl=null;
@@ -2481,7 +2632,7 @@
         }
       };
       worker.onerror=(event)=>{parts[index]={type:'error',results:parts[index]?.results||[],diagnostics:parts[index]?.diagnostics||{},message:event.message};worker.terminate();};
-      worker.postMessage({type:'start',strategy:$('#recommendMode').value,book:openingBook,cards:compactCards,config,pool,rounds:workerRounds});
+      worker.postMessage({type:'start',strategy,book:openingBook,policy:dynamic?resourcePolicy:null,cards:compactCards,config,pool,rounds:workerRounds});
       return {worker,rounds:workerRounds};
     });
   }
@@ -2818,6 +2969,7 @@
 
   bindEvents();
   render();
+  if (state.pool === 'md') loadResourcePolicy();
   startWallpaperCycle();
   registerWebMcpTools();
 })();
